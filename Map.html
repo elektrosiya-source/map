@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Мої мітки</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--bg:#fff;--fg:#111;--btn:#0a7aff;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#1c1c1e;--fg:#f2f2f7}}
+html,body{margin:0;height:100%;font:17px -apple-system,sans-serif}
+#map{height:100%}
+#bar{position:fixed;left:12px;right:12px;bottom:calc(28px + env(safe-area-inset-bottom));z-index:1000;display:flex;gap:10px}
+button{font:inherit;border:0;border-radius:14px;padding:12px 14px;background:var(--btn);color:#fff}
+#bar button{flex:1;box-shadow:0 2px 10px #0005}
+dialog{border:0;border-radius:20px;background:var(--bg);color:var(--fg);width:min(86vw,360px);max-height:75vh;padding:18px}
+input[type=text]{font:inherit;width:100%;box-sizing:border-box;padding:10px;border-radius:10px;border:1px solid #888;background:var(--bg);color:var(--fg);margin:10px 0}
+.row{display:flex;gap:6px;align-items:center;margin:8px 0}
+.row span{flex:1;overflow-wrap:anywhere}
+.row button{padding:8px 10px}
+.red{background:#ff3b30}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="bar"><button id="listBtn">📍 Мітки</button><button id="setBtn">⚙️ Налаштування</button></div>
+
+<dialog id="nameDlg"><form method="dialog">
+<b>Назва мітки</b><input type="text" id="nameIn" maxlength="60">
+<button value="ok">Зберегти</button> <button value="no" class="red" formnovalidate>Скасувати</button>
+</form></dialog>
+
+<dialog id="listDlg"><form method="dialog"><b>Мої мітки</b><div id="list"></div><button>Закрити</button></form></dialog>
+
+<dialog id="setDlg"><form method="dialog">
+<b>Налаштування</b>
+<p><label><input type="checkbox" id="geo"> Показувати, де я зараз</label></p>
+<p id="status"></p>
+<button>Закрити</button>
+</form></dialog>
+
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{alert('Не вдалося зберегти')}};
+
+const map=L.map('map',{zoomControl:false}).setView([49,31.5],6);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+
+let pins=load('pins',[]);
+const layer=L.layerGroup().addTo(map), markers={};
+
+function draw(){
+  layer.clearLayers();
+  for(const p of pins){
+    const t=document.createElement('div'); t.textContent=p.name;
+    markers[p.id]=L.marker([p.lat,p.lng]).bindPopup(t).addTo(layer);
+  }
+}
+function ask(value,done){
+  const d=$('nameDlg');
+  $('nameIn').value=value; d.returnValue='';
+  d.onclose=()=>{const n=$('nameIn').value.trim(); if(d.returnValue==='ok'&&n)done(n)};
+  d.showModal();
+}
+function commit(){save('pins',pins);draw()}
+
+map.on('click',e=>ask('',name=>{
+  pins.push({id:Date.now(),name,lat:e.latlng.lat,lng:e.latlng.lng,date:new Date().toISOString()});
+  commit();
+}));
+
+function renderList(){
+  const box=$('list'); box.textContent='';
+  if(!pins.length)box.textContent='Ще немає міток. Торкніться карти, щоб додати.';
+  for(const p of pins){
+    const row=document.createElement('div'); row.className='row';
+    const s=document.createElement('span'); s.textContent=p.name;
+    const btn=(text,fn,cls)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.className=cls||'';b.onclick=fn;row.append(b)};
+    row.append(s);
+    btn('🔎',()=>{$('listDlg').close();map.setView([p.lat,p.lng],16);markers[p.id].openPopup()});
+    btn('✏️',()=>ask(p.name,n=>{p.name=n;commit();renderList()}));
+    btn('🗑',()=>{if(confirm('Видалити «'+p.name+'»?')){pins=pins.filter(x=>x!==p);commit();renderList()}},'red');
+    box.append(row);
+  }
+}
+$('listBtn').onclick=()=>{renderList();$('listDlg').showModal()};
+$('setBtn').onclick=()=>$('setDlg').showModal();
+
+let watch=null, me=null, first=true;
+function stop(){
+  if(watch!==null)navigator.geolocation.clearWatch(watch);
+  watch=null; if(me){me.remove();me=null}
+}
+function start(){
+  if(!navigator.geolocation){$('status').textContent='Геолокація недоступна';$('geo').checked=false;return}
+  first=true; $('status').textContent='Визначаю місце…';
+  watch=navigator.geolocation.watchPosition(pos=>{
+    const ll=[pos.coords.latitude,pos.coords.longitude];
+    if(!me)me=L.circleMarker(ll,{radius:9,color:'#fff',weight:3,fillColor:'#0a7aff',fillOpacity:1}).addTo(map);
+    me.setLatLng(ll);
+    if(first){map.setView(ll,15);first=false}
+    $('status').textContent='Ваше місце показано синьою крапкою';
+  },err=>{
+    $('status').textContent=err.code===1?'Доступ заборонено. Дозвольте геолокацію в параметрах iPhone для Safari.':'Не вдалося визначити місце';
+    if(err.code===1){stop();$('geo').checked=false;save('geo',false)}
+  },{enableHighAccuracy:true});
+}
+$('geo').onchange=e=>{
+  save('geo',e.target.checked); stop(); $('status').textContent='';
+  if(e.target.checked)start();
+};
+
+draw();
+if(load('geo',false)){$('geo').checked=true;start()}
+</script>
+</body>
+</html>
