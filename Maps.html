@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Мої мітки</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--bg:#fff;--fg:#111;--btn:#0a7aff;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#1c1c1e;--fg:#f2f2f7}}
+html,body{margin:0;height:100%;font:17px -apple-system,sans-serif}
+#map{height:100%}
+#bar{position:fixed;left:12px;right:12px;bottom:calc(28px + env(safe-area-inset-bottom));z-index:1000;display:flex;gap:10px}
+button{font:inherit;border:0;border-radius:14px;padding:12px 14px;background:var(--btn);color:#fff}
+#bar button{flex:1;box-shadow:0 2px 10px #0005}
+dialog{border:0;border-radius:20px;background:var(--bg);color:var(--fg);width:min(86vw,360px);max-height:75vh;padding:18px}
+input[type=text]{font:inherit;width:100%;box-sizing:border-box;padding:10px;border-radius:10px;border:1px solid #888;background:var(--bg);color:var(--fg);margin:10px 0}
+.row{display:flex;gap:6px;align-items:center;margin:8px 0}
+.row span{flex:1;overflow-wrap:anywhere}
+.row button{padding:8px 10px}
+.red{background:#ff3b30}
+button{background:rgba(10,122,255,.55);border:1px solid #fff6;-webkit-backdrop-filter:blur(14px) saturate(180%);backdrop-filter:blur(14px) saturate(180%);box-shadow:inset 0 1px 1px #fff8,0 4px 14px #0003}
+#bar button{background:rgba(255,255,255,.25);color:#111;border-radius:30px;box-shadow:inset 0 1px 2px #fff,0 6px 20px #0004}
+.red{background:rgba(255,59,48,.65)}
+dialog{background:color-mix(in srgb,var(--bg) 70%,transparent);-webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);border:1px solid #fff5}
+.pick{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.pick button{width:40px;height:40px;padding:0;background:#8883;display:grid;place-items:center}
+.pick button.on{outline:3px solid var(--fg)}
+.pin{background:none;border:0}
+.leaflet-control-attribution{font-size:9px;opacity:.6;margin-top:env(safe-area-inset-top)!important}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="bar"><button id="listBtn">📍 Pins</button><button id="setBtn">⚙️ Settings</button></div>
+
+<dialog id="nameDlg"><form method="dialog">
+<b>Назва мітки</b><input type="text" id="nameIn" maxlength="60">
+<div class="pick" id="colors"></div><div class="pick" id="shapes"></div>
+<button value="ok">Save</button> <button value="no" class="red" formnovalidate>Cancel</button>
+</form></dialog>
+
+<dialog id="listDlg"><form method="dialog"><b>Мої мітки</b><div id="list"></div><button>Close</button></form></dialog>
+
+<dialog id="setDlg"><form method="dialog">
+<b>Налаштування</b>
+<p><label><input type="checkbox" id="geo"> Показувати, де я зараз</label></p>
+<p id="status"></p>
+<button>Close</button>
+</form></dialog>
+
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{alert('Не вдалося зберегти')}};
+
+const COLORS=['#ff3b30','#ff9500','#ffcc00','#34c759','#00c7be','#0a7aff','#af52de','#ff2d55'];
+const SHAPES={
+circle:'<circle cx="12" cy="12" r="9"/>',
+square:'<rect x="4" y="4" width="16" height="16" rx="3"/>',
+diamond:'<path d="M12 2l10 10-10 10L2 12z"/>',
+triangle:'<path d="M12 3l10 18H2z"/>',
+star:'<path d="M12 2l3 6.5 7 .8-5.2 4.8 1.4 7-6.2-3.6-6.2 3.6 1.4-7L2 9.3l7-.8z"/>',
+heart:'<path d="M12 21C5 15 2 12 2 8a5 5 0 0 1 10-1 5 5 0 0 1 10 1c0 4-3 7-10 13z"/>',
+drop:'<path d="M12 22S4 14 4 9a8 8 0 0 1 16 0c0 5-8 13-8 13z"/>'};
+const svg=(sh,c)=>`<svg width="32" height="32" viewBox="0 0 24 24" fill="${c}" stroke="#fff" stroke-width="1.5">${SHAPES[sh]||SHAPES.drop}</svg>`;
+const icon=p=>{const sh=SHAPES[p.shape]?p.shape:'drop',c=COLORS.includes(p.color)?p.color:COLORS[5];
+  return L.divIcon({className:'pin',html:svg(sh,c),iconSize:[32,32],iconAnchor:[16,sh==='drop'?29:16],popupAnchor:[0,-18]})};
+let color=COLORS[5], shape='drop';
+function picks(){
+  for(const [id,list] of [['colors',COLORS],['shapes',Object.keys(SHAPES)]]){
+    const box=$(id); box.textContent='';
+    for(const v of list){
+      const b=document.createElement('button'); b.type='button';
+      const isC=id==='colors';
+      if(isC)b.style.background=v; else b.innerHTML=svg(v,color);
+      if(v===(isC?color:shape))b.className='on';
+      b.onclick=()=>{if(isC)color=v;else shape=v;picks()};
+      box.append(b);
+    }
+  }
+}
+
+const map=L.map('map',{zoomControl:false,attributionControl:false}).setView([49,31.5],6);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin'}).addTo(map);
+
+let pins=load('pins',[]);
+L.control.attribution({prefix:false,position:'topright'}).addAttribution('© OpenStreetMap').addTo(map);
+const layer=L.layerGroup().addTo(map), markers={};
+
+function draw(){
+  layer.clearLayers();
+  for(const p of pins){
+    const t=document.createElement('div'); t.textContent=p.name;
+    markers[p.id]=L.marker([p.lat,p.lng],{icon:icon(p)}).bindPopup(t).addTo(layer);
+  }
+}
+function ask(value,done,p){
+  color=p?.color||color; shape=p?.shape||shape; picks();
+  const d=$('nameDlg');
+  $('nameIn').value=value; d.returnValue='';
+  d.onclose=()=>{const n=$('nameIn').value.trim(); if(d.returnValue==='ok'&&n)done(n,{color,shape})};
+  d.showModal();
+}
+function commit(){save('pins',pins);draw()}
+
+map.on('click',e=>ask('',(name,style)=>{
+  pins.push({id:Date.now(),name,...style,lat:e.latlng.lat,lng:e.latlng.lng,date:new Date().toISOString()});
+  commit();
+}));
+
+function renderList(){
+  const box=$('list'); box.textContent='';
+  if(!pins.length)box.textContent='Ще немає міток. Торкніться карти, щоб додати.';
+  for(const p of pins){
+    const row=document.createElement('div'); row.className='row';
+    const s=document.createElement('span'); s.textContent=p.name;
+    const btn=(text,fn,cls)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.className=cls||'';b.onclick=fn;row.append(b)};
+    row.append(s);
+    btn('🔎',()=>{$('listDlg').close();map.setView([p.lat,p.lng],16);markers[p.id].openPopup()});
+    btn('✏️',()=>ask(p.name,(n,style)=>{Object.assign(p,style,{name:n});commit();renderList()},p));
+    btn('🗑',()=>{if(confirm('Видалити «'+p.name+'»?')){pins=pins.filter(x=>x!==p);commit();renderList()}},'red');
+    box.append(row);
+  }
+}
+$('listBtn').onclick=()=>{renderList();$('listDlg').showModal()};
+$('setBtn').onclick=()=>$('setDlg').showModal();
+
+let watch=null, me=null, first=true;
+function stop(){
+  if(watch!==null)navigator.geolocation.clearWatch(watch);
+  watch=null; if(me){me.remove();me=null}
+}
+function start(){
+  if(!navigator.geolocation){$('status').textContent='Геолокація недоступна';$('geo').checked=false;return}
+  first=true; $('status').textContent='Визначаю місце…';
+  watch=navigator.geolocation.watchPosition(pos=>{
+    const ll=[pos.coords.latitude,pos.coords.longitude];
+    if(!me)me=L.circleMarker(ll,{radius:9,color:'#fff',weight:3,fillColor:'#0a7aff',fillOpacity:1}).addTo(map);
+    me.setLatLng(ll);
+    if(first){map.setView(ll,15);first=false}
+    $('status').textContent='Ваше місце показано синьою крапкою';
+  },err=>{
+    $('status').textContent=err.code===1?'Доступ заборонено. Дозвольте геолокацію в параметрах iPhone для Safari.':'Не вдалося визначити місце';
+    if(err.code===1){stop();$('geo').checked=false;save('geo',false)}
+  },{enableHighAccuracy:true});
+}
+$('geo').onchange=e=>{
+  save('geo',e.target.checked); stop(); $('status').textContent='';
+  if(e.target.checked)start();
+};
+
+draw();
+if(load('geo',false)){$('geo').checked=true;start()}
+</script>
+</body>
+</html>
